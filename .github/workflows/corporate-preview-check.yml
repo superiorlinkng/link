@@ -84,6 +84,7 @@ jobs:
           node --test tests/forms.test.cjs
           node scripts/check-site.cjs
       - name: Package local preview without active inquiry forms
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p preview
           git archive HEAD | tar -x -C preview
@@ -97,7 +98,61 @@ jobs:
               s=s.replace('</body>','<div style="position:fixed;bottom:0;left:0;right:0;background:#102538;color:white;text-align:center;padding:8px;z-index:9999">STAGING PREVIEW — not a live website</div></body>')
               f.write_text(s,encoding='utf-8')
           PY
+      - name: Generate offline homepage for visual review
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from html import escape
+          from urllib.parse import urlsplit
+          import base64, mimetypes
+          root=Path('preview').resolve()
+          class Offline(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=False)
+                  self.out=[]
+                  self.skip_script=False
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='script':
+                      self.skip_script=True
+                      return
+                  if self.skip_script: return
+                  if tag=='link':
+                      if a.get('rel')=='stylesheet':
+                          p=(root/a.get('href','').lstrip('/')).resolve()
+                          if p.is_relative_to(root) and p.is_file():
+                              self.out.append('<style>'+p.read_text(encoding='utf-8')+'</style>')
+                      return
+                  if tag=='a':
+                      a['href']='#'
+                      a['aria-disabled']='true'
+                  if tag=='img':
+                      p=(root/a.get('src','').lstrip('/')).resolve()
+                      if p.is_relative_to(root) and p.is_file():
+                          a['src']='data:'+(mimetypes.guess_type(p.name)[0] or 'application/octet-stream')+';base64,'+base64.b64encode(p.read_bytes()).decode()
+                      else: a.pop('src',None)
+                  a={k:v for k,v in a.items() if not k.startswith('on')}
+                  self.out.append('<'+tag+''.join(' '+k if v is None else ' '+k+'="'+escape(v,quote=True)+'"' for k,v in a.items())+'>')
+              def handle_startendtag(self,tag,attrs): self.handle_starttag(tag,attrs)
+              def handle_endtag(self,tag):
+                  if tag=='script': self.skip_script=False; return
+                  if not self.skip_script: self.out.append('</'+tag+'>')
+              def handle_data(self,data):
+                  if not self.skip_script: self.out.append(data)
+              def handle_entityref(self,name):
+                  if not self.skip_script: self.out.append('&'+name+';')
+              def handle_charref(self,name):
+                  if not self.skip_script: self.out.append('&#'+name+';')
+          p=Offline()
+          p.feed((root/'index.html').read_text(encoding='utf-8'))
+          output='<!doctype html>'+''.join(p.out)
+          output=output.replace('</head>','<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'"></head>')
+          (root/'OFFLINE-HOMEPAGE.html').write_text(output,encoding='utf-8')
+          PY
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: sln-local-preview
           path: preview/
