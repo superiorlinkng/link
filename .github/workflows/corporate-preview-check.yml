@@ -64,6 +64,25 @@ jobs:
           for e in sorted(set(errors)): print(e)
           if errors: raise SystemExit(1)
           PY
+      - name: Check existing clean URL aliases and form behavior
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          errors=[]
+          aliases=list(Path('.').glob('*/index.html'))
+          for alias in aliases:
+              original=Path(alias.parent.name+'.html')
+              if not original.is_file(): continue
+              expected=original.read_text(encoding='utf-8').replace('href="assets/','href="/assets/').replace('src="assets/','src="/assets/')
+              if alias.read_text(encoding='utf-8') != expected:
+                  errors.append(str(alias))
+          print('Checked',len(aliases),'folder URLs')
+          if errors:
+              print('Unsynchronized aliases:', ', '.join(errors))
+              raise SystemExit(1)
+          PY
+          node --test tests/forms.test.cjs
+          node scripts/check-site.cjs
       - name: Package local preview without active inquiry forms
         run: |
           mkdir -p preview
