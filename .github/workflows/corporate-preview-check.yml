@@ -1,0 +1,85 @@
+name: Corporate redesign preview checks
+on:
+  push:
+    branches: [sln-corporate-redesign]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview-check:
+    if: github.ref == 'refs/heads/sln-corporate-redesign'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check sitemap pages, local links and anchors
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit, unquote
+          import xml.etree.ElementTree as ET
+          root = Path.cwd()
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.ids=set()
+                  self.links=[]
+              def handle_starttag(self, tag, attrs):
+                  a=dict(attrs)
+                  if a.get('id'): self.ids.add(a['id'])
+                  for key in ('href','src','action'):
+                      if a.get(key): self.links.append(a[key])
+          pages={}
+          errors=[]
+          sitemap=ET.parse('sitemap.xml')
+          for loc in sitemap.findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc'):
+              path=urlsplit(loc.text).path.lstrip('/') or 'index.html'
+              f=root/path
+              if not f.is_file():
+                  errors.append('Missing sitemap page: '+path)
+                  continue
+              data=f.read_text(encoding='utf-8')
+              if not data.lstrip().lower().startswith('<!doctype html>'):
+                  errors.append('Invalid document header: '+path)
+              parser=Page()
+              parser.feed(data)
+              pages[f]=parser
+          for f,page in list(pages.items()):
+              for link in page.links:
+                  u=urlsplit(link)
+                  if u.scheme or u.netloc: continue
+                  p=unquote(u.path)
+                  target=(root/p.lstrip('/') if p.startswith('/') else f.parent/p) if p else f
+                  if target.is_dir(): target=target/'index.html'
+                  if not target.is_file():
+                      errors.append(str(f.relative_to(root))+' -> missing '+link)
+                  elif u.fragment and target.suffix=='.html':
+                      other=pages.get(target)
+                      if other is None:
+                          other=Page()
+                          other.feed(target.read_text(encoding='utf-8'))
+                      if unquote(u.fragment) not in other.ids:
+                          errors.append(str(f.relative_to(root))+' -> missing anchor '+link)
+          print('Checked',len(pages),'sitemap pages')
+          for e in sorted(set(errors)): print(e)
+          if errors: raise SystemExit(1)
+          PY
+      - name: Package local preview without active inquiry forms
+        run: |
+          mkdir -p preview
+          git archive HEAD | tar -x -C preview
+          rm -rf preview/.github
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          for f in Path('preview').rglob('*.html'):
+              s=f.read_text(encoding='utf-8')
+              s=re.sub(r'<form\b[^>]*>[\s\S]*?</form\s*>','<section role="note"><p>Preview only: inquiry submissions are disabled.</p></section>',s,flags=re.I)
+              s=s.replace('</body>','<div style="position:fixed;bottom:0;left:0;right:0;background:#102538;color:white;text-align:center;padding:8px;z-index:9999">STAGING PREVIEW — not a live website</div></body>')
+              f.write_text(s,encoding='utf-8')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sln-local-preview
+          path: preview/
+          retention-days: 7
