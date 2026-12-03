@@ -83,21 +83,27 @@ jobs:
           PY
           node --test tests/forms.test.cjs
           node scripts/check-site.cjs
-      - name: Package local preview without active inquiry forms
+      - name: Build and verify isolated preview
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p preview
-          git archive HEAD | tar -x -C preview
-          rm -rf preview/.github
+          node scripts/build-isolated-preview.cjs
           python - <<'PY'
           from pathlib import Path
-          import re
-          for f in Path('preview').rglob('*.html'):
-              s=f.read_text(encoding='utf-8')
-              s=re.sub(r'<form\b[^>]*>[\s\S]*?</form\s*>','<section role="note"><p>Preview only: inquiry submissions are disabled.</p></section>',s,flags=re.I)
-              s=s.replace('</body>','<div style="position:fixed;bottom:0;left:0;right:0;background:#102538;color:white;text-align:center;padding:8px;z-index:9999">STAGING PREVIEW — not a live website</div></body>')
-              f.write_text(s,encoding='utf-8')
+          from html.parser import HTMLParser
+          class Check(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  if tag in ('form','script'): raise ValueError('Active '+tag+' found')
+                  if any(k.startswith('on') for k,v in attrs): raise ValueError('Event handler found')
+          root=Path('sln-preview-dist')
+          assert (root/'index.html').is_file()
+          assert "form-action 'none'" in (root/'_headers').read_text()
+          for p in root.rglob('*.html'):
+              s=p.read_text(encoding='utf-8')
+              Check().feed(s)
+              assert 'STAGING PREVIEW' in s, p
+          print('Isolated preview HTML verified')
           PY
+          mv sln-preview-dist preview
       - name: Generate offline homepage for visual review
         if: ${{ !cancelled() }}
         run: |
