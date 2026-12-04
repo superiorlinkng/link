@@ -1,6 +1,6 @@
 # Superior Link Nigeria Limited website
 
-Static HTML/CSS/JavaScript. Proposed changes belong only on `feature/sln-website-refresh-2026`. Main, CNAME and hosting configuration are unchanged. Merge and deployment require separate review.
+Static HTML/CSS/JavaScript. Proposed changes belong only on `sln-corporate-redesign`. Main, CNAME and hosting configuration are unchanged. Merge and deployment require separate review.
 
 Edit root HTML pages, then run `node scripts/sync-pages.cjs` to regenerate folder aliases. Navigation uses portable `.html` routes. Serve locally over HTTP.
 
@@ -16,4 +16,6 @@ See [asset register](ASSET-REGISTER.md). Legacy PDF downloads are removed from t
 
 ## Validation
 
-Run `node --test tests/forms.test.cjs` for submission-state tests and `node scripts/check-site.cjs` for route, asset and form checks. Review desktop/mobile layouts before merge. No deployment automation is added.
+Run `node --test tests/forms.test.cjs`, `node scripts/check-site.cjs`, and `node scripts/check-seo.cjs`. The redesign workflow also checks sitemap links and clean URL aliases.
+
+Run `node scripts/build-isolated-preview.cjs` and serve `sln-preview-dist` locally over HTTP to review the redesign. The preview disables submissions. Use access-controlled hosting for any remote staging review. Keep images with unconfirmed publication rights out of public deployments.

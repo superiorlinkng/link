@@ -1,0 +1,171 @@
+name: Corporate redesign preview checks
+on:
+  push:
+    branches: [sln-corporate-redesign]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview-check:
+    if: github.ref == 'refs/heads/sln-corporate-redesign'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check sitemap pages, local links and anchors
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit, unquote
+          import xml.etree.ElementTree as ET
+          root = Path.cwd()
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.ids=set()
+                  self.links=[]
+              def handle_starttag(self, tag, attrs):
+                  a=dict(attrs)
+                  if a.get('id'): self.ids.add(a['id'])
+                  for key in ('href','src','action'):
+                      if a.get(key): self.links.append(a[key])
+          pages={}
+          errors=[]
+          sitemap=ET.parse('sitemap.xml')
+          for loc in sitemap.findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc'):
+              path=urlsplit(loc.text).path.lstrip('/') or 'index.html'
+              f=root/path
+              if not f.is_file():
+                  errors.append('Missing sitemap page: '+path)
+                  continue
+              data=f.read_text(encoding='utf-8')
+              if not data.lstrip().lower().startswith('<!doctype html>'):
+                  errors.append('Invalid document header: '+path)
+              parser=Page()
+              parser.feed(data)
+              pages[f]=parser
+          sitemap_count = len(pages)
+          for alias in root.glob('*/index.html'):
+              parser = Page()
+              parser.feed(alias.read_text(encoding='utf-8'))
+              pages[alias] = parser
+          for f,page in list(pages.items()):
+              for link in page.links:
+                  u=urlsplit(link)
+                  if u.scheme or u.netloc: continue
+                  p=unquote(u.path)
+                  target=(root/p.lstrip('/') if p.startswith('/') else f.parent/p) if p else f
+                  if target.is_dir(): target=target/'index.html'
+                  if not target.is_file():
+                      errors.append(str(f.relative_to(root))+' -> missing '+link)
+                  elif u.fragment and target.suffix=='.html':
+                      other=pages.get(target)
+                      if other is None:
+                          other=Page()
+                          other.feed(target.read_text(encoding='utf-8'))
+                      if unquote(u.fragment) not in other.ids:
+                          errors.append(str(f.relative_to(root))+' -> missing anchor '+link)
+          print('Checked', sitemap_count, 'sitemap pages and', len(pages) - sitemap_count, 'clean URL pages')
+          for e in sorted(set(errors)): print(e)
+          if errors: raise SystemExit(1)
+          PY
+      - name: Check existing clean URL aliases and form behavior
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          errors=[]
+          aliases=list(Path('.').glob('*/index.html'))
+          for alias in aliases:
+              original=Path(alias.parent.name+'.html')
+              if not original.is_file(): continue
+              expected=original.read_text(encoding='utf-8').replace('href="assets/','href="/assets/').replace('src="assets/','src="/assets/')
+              if alias.read_text(encoding='utf-8') != expected:
+                  errors.append(str(alias))
+          print('Checked',len(aliases),'folder URLs')
+          if errors:
+              print('Unsynchronized aliases:', ', '.join(errors))
+              raise SystemExit(1)
+          PY
+          node --test tests/forms.test.cjs
+          node scripts/check-site.cjs
+          node scripts/check-seo.cjs
+      - name: Build and verify isolated preview
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/build-isolated-preview.cjs
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          class Check(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  if tag in ('form','script'): raise ValueError('Active '+tag+' found')
+                  if any(k.startswith('on') for k,v in attrs): raise ValueError('Event handler found')
+          root=Path('sln-preview-dist')
+          assert (root/'index.html').is_file()
+          assert "form-action 'none'" in (root/'_headers').read_text()
+          for p in root.rglob('*.html'):
+              s=p.read_text(encoding='utf-8')
+              Check().feed(s)
+              assert 'STAGING PREVIEW' in s, p
+          print('Isolated preview HTML verified')
+          PY
+          mv sln-preview-dist preview
+      - name: Generate offline homepage for visual review
+        if: ${{ !cancelled() && github.event.repository.private }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from html import escape
+          from urllib.parse import urlsplit
+          import base64, mimetypes
+          root=Path('preview').resolve()
+          class Offline(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=False)
+                  self.out=[]
+                  self.skip_script=False
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='script':
+                      self.skip_script=True
+                      return
+                  if self.skip_script: return
+                  if tag=='link':
+                      if a.get('rel')=='stylesheet':
+                          p=(root/a.get('href','').lstrip('/')).resolve()
+                          if p.is_relative_to(root) and p.is_file():
+                              self.out.append('<style>'+p.read_text(encoding='utf-8')+'</style>')
+                      return
+                  if tag=='a':
+                      a['href']='#'
+                      a['aria-disabled']='true'
+                  if tag=='img':
+                      p=(root/a.get('src','').lstrip('/')).resolve()
+                      if p.is_relative_to(root) and p.is_file():
+                          a['src']='data:'+(mimetypes.guess_type(p.name)[0] or 'application/octet-stream')+';base64,'+base64.b64encode(p.read_bytes()).decode()
+                      else: a.pop('src',None)
+                  a={k:v for k,v in a.items() if not k.startswith('on')}
+                  self.out.append('<'+tag+''.join(' '+k if v is None else ' '+k+'="'+escape(v,quote=True)+'"' for k,v in a.items())+'>')
+              def handle_startendtag(self,tag,attrs): self.handle_starttag(tag,attrs)
+              def handle_endtag(self,tag):
+                  if tag=='script': self.skip_script=False; return
+                  if not self.skip_script: self.out.append('</'+tag+'>')
+              def handle_data(self,data):
+                  if not self.skip_script: self.out.append(data)
+              def handle_entityref(self,name):
+                  if not self.skip_script: self.out.append('&'+name+';')
+              def handle_charref(self,name):
+                  if not self.skip_script: self.out.append('&#'+name+';')
+          p=Offline()
+          p.feed((root/'index.html').read_text(encoding='utf-8'))
+          output='<!doctype html>'+''.join(p.out)
+          output=output.replace('</head>','<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'"></head>')
+          (root/'OFFLINE-HOMEPAGE.html').write_text(output,encoding='utf-8')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && github.event.repository.private }}
+        with:
+          name: sln-local-preview
+          path: preview/
+          retention-days: 7
