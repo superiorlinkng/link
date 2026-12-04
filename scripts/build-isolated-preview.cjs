@@ -9,7 +9,11 @@ for(const file of files){
  const dest=path.join(out,file);fs.mkdirSync(path.dirname(dest),{recursive:true});
  if(!file.endsWith('.html')){fs.copyFileSync(file,dest);continue;}
  let html=fs.readFileSync(file,'utf8');
- html=html.replace(/<form\b[^>]*>[\s\S]*?<\/form\s*>/gi,'<section class="card" role="note"><h2>Preview only</h2><p>Customer inquiry submissions are disabled.</p></section>');
+ html=html.replace(/<form\b[^>]*>[\s\S]*?<\/form\s*>/gi,form=>{
+  const anchors=[...form.matchAll(/\sid\s*=\s*("[^"]*"|'[^']*')/gi)]
+   .map(([,id])=>`<span id=${id}></span>`).join('');
+  return `<section class="card" role="note">${anchors}<h2>Preview only</h2><p>Customer inquiry submissions are disabled.</p></section>`;
+ });
  html=html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'');
  html=html.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*')/gi,'');
  html=html.replace(/<\/head>/i,'<meta name="robots" content="noindex,nofollow"><style>.preview-banner{padding:10px;background:#102538;color:white;text-align:center;font-weight:bold}@media(max-width:1280px){.links{display:flex!important;position:static!important;flex-wrap:wrap;min-width:0!important}.navin{flex-wrap:wrap}.toggle{display:none!important}}</style></head>');
