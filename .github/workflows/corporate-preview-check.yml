@@ -44,6 +44,11 @@ jobs:
               parser=Page()
               parser.feed(data)
               pages[f]=parser
+          sitemap_count = len(pages)
+          for alias in root.glob('*/index.html'):
+              parser = Page()
+              parser.feed(alias.read_text(encoding='utf-8'))
+              pages[alias] = parser
           for f,page in list(pages.items()):
               for link in page.links:
                   u=urlsplit(link)
@@ -60,7 +65,7 @@ jobs:
                           other.feed(target.read_text(encoding='utf-8'))
                       if unquote(u.fragment) not in other.ids:
                           errors.append(str(f.relative_to(root))+' -> missing anchor '+link)
-          print('Checked',len(pages),'sitemap pages')
+          print('Checked', sitemap_count, 'sitemap pages and', len(pages) - sitemap_count, 'clean URL pages')
           for e in sorted(set(errors)): print(e)
           if errors: raise SystemExit(1)
           PY
