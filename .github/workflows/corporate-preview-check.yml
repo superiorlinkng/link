@@ -88,6 +88,7 @@ jobs:
           PY
           node --test tests/forms.test.cjs
           node scripts/check-site.cjs
+          node scripts/check-seo.cjs
       - name: Build and verify isolated preview
         if: ${{ !cancelled() }}
         run: |
